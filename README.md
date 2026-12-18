@@ -35,10 +35,6 @@ python -m app.services.embedding_service
 # Jalankan server lokal
 uvicorn app.main:app --reload
 ```
-- **UI Pelanggan**: http://127.0.0.1:8000/
-- **Dashboard Angsa**: http://127.0.0.1:8000/dashboard
-
----
-
-## Deploy ke AWS EC2 + DuckDNS + n8n
-Lihat panduan lengkap di [`deploy/DEPLOY_AWS_DUCKDNS.md`](./deploy/DEPLOY_AWS_DUCKDNS.md).
+UI Pelanggan: https://angsafood.duckdns.org
+Dashboard Angsa: https://angsafood.duckdns.org/dashboard
+n8n Dashboard: https://angsan8n.duckdns.org
