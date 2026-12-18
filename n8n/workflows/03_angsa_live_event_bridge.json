@@ -1,0 +1,198 @@
+{
+  "id": "angsaWorkflow003",
+  "versionId": "00000000-0000-4000-8000-000000000003",
+  "name": "Food Agent Angsa - 03 Live Event Bridge & Auto Kitchen Progression",
+  "nodes": [
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "angsa-events",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "id": "node-event-webhook",
+      "name": "Webhook Event FastAPI",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [180, 300],
+      "webhookId": "angsa-events-webhook"
+    },
+    {
+      "parameters": {
+        "jsCode": "const payload = $json.body || $json || {};\nconst eventName = String(payload.event || 'unknown_event').trim();\nconst data = payload.data || {};\nconst orderCode = String(data.order_code || '').trim();\nconst isPaidEvent = (eventName === 'midtrans_paid' || eventName === 'order_paid') && orderCode.length > 0;\nconst total = data.total_amount ? 'Rp' + Number(data.total_amount).toLocaleString('id-ID') : '-';\nconst summary = `[${eventName}] order=${orderCode || '-'} total=${total}`;\nreturn [{ json: { event: eventName, order_code: orderCode, isPaidEvent, data, summary } }];"
+      },
+      "id": "node-format-event",
+      "name": "Format Event Angsa",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [420, 300]
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ { status: 'received_by_n8n', event: $json.event, order_code: $json.order_code || null, auto_kitchen_queued: $json.isPaidEvent, summary: $json.summary } }}",
+        "options": {}
+      },
+      "id": "node-respond-event",
+      "name": "Respond 200 OK",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [660, 300]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "cond-is-paid-event",
+              "leftValue": "={{ $('Format Event Angsa').first().json.isPaidEvent === true }}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "node-if-paid-event",
+      "name": "Cek Event Pembayaran Lunas",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [900, 300]
+    },
+    {
+      "parameters": {
+        "resume": "timeInterval",
+        "amount": 5,
+        "unit": "seconds"
+      },
+      "id": "node-wait-cooking",
+      "name": "Tunggu 5 Detik (COOKING)",
+      "type": "n8n-nodes-base.wait",
+      "typeVersion": 1.1,
+      "position": [1140, 220],
+      "webhookId": "angsa-wait-cooking"
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "http://127.0.0.1:5678/webhook/kitchen-status-angsa",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ order_code: $('Format Event Angsa').first().json.order_code, status: 'COOKING' }) }}",
+        "options": {}
+      },
+      "id": "node-trigger-cooking",
+      "name": "Trigger Status COOKING",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [1380, 220],
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "resume": "timeInterval",
+        "amount": 5,
+        "unit": "seconds"
+      },
+      "id": "node-wait-ready",
+      "name": "Tunggu 5 Detik (READY)",
+      "type": "n8n-nodes-base.wait",
+      "typeVersion": 1.1,
+      "position": [1620, 220],
+      "webhookId": "angsa-wait-ready"
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "http://127.0.0.1:5678/webhook/kitchen-status-angsa",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ order_code: $('Format Event Angsa').first().json.order_code, status: 'READY' }) }}",
+        "options": {}
+      },
+      "id": "node-trigger-ready",
+      "name": "Trigger Status READY",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [1860, 220],
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "resume": "timeInterval",
+        "amount": 5,
+        "unit": "seconds"
+      },
+      "id": "node-wait-completed",
+      "name": "Tunggu 5 Detik (COMPLETED)",
+      "type": "n8n-nodes-base.wait",
+      "typeVersion": 1.1,
+      "position": [2100, 220],
+      "webhookId": "angsa-wait-completed"
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "http://127.0.0.1:5678/webhook/kitchen-status-angsa",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ order_code: $('Format Event Angsa').first().json.order_code, status: 'COMPLETED' }) }}",
+        "options": {}
+      },
+      "id": "node-trigger-completed",
+      "name": "Trigger Status COMPLETED",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [2340, 220],
+      "onError": "continueRegularOutput"
+    }
+  ],
+  "connections": {
+    "Webhook Event FastAPI": {
+      "main": [[{ "node": "Format Event Angsa", "type": "main", "index": 0 }]]
+    },
+    "Format Event Angsa": {
+      "main": [[{ "node": "Respond 200 OK", "type": "main", "index": 0 }]]
+    },
+    "Respond 200 OK": {
+      "main": [[{ "node": "Cek Event Pembayaran Lunas", "type": "main", "index": 0 }]]
+    },
+    "Cek Event Pembayaran Lunas": {
+      "main": [
+        [{ "node": "Tunggu 5 Detik (COOKING)", "type": "main", "index": 0 }],
+        []
+      ]
+    },
+    "Tunggu 5 Detik (COOKING)": {
+      "main": [[{ "node": "Trigger Status COOKING", "type": "main", "index": 0 }]]
+    },
+    "Trigger Status COOKING": {
+      "main": [[{ "node": "Tunggu 5 Detik (READY)", "type": "main", "index": 0 }]]
+    },
+    "Tunggu 5 Detik (READY)": {
+      "main": [[{ "node": "Trigger Status READY", "type": "main", "index": 0 }]]
+    },
+    "Trigger Status READY": {
+      "main": [[{ "node": "Tunggu 5 Detik (COMPLETED)", "type": "main", "index": 0 }]]
+    },
+    "Tunggu 5 Detik (COMPLETED)": {
+      "main": [[{ "node": "Trigger Status COMPLETED", "type": "main", "index": 0 }]]
+    }
+  },
+  "active": true,
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "tags": []
+}

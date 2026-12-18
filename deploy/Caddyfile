@@ -1,0 +1,11 @@
+{
+    email {$ACME_EMAIL}
+}
+
+{$DUCKDNS_SUBDOMAIN}.duckdns.org {
+    reverse_proxy app:8000
+}
+
+{$N8N_DUCKDNS_SUBDOMAIN}.duckdns.org {
+    reverse_proxy n8n:5678
+}

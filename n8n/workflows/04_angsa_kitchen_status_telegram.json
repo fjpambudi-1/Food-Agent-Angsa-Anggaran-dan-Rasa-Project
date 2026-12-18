@@ -1,0 +1,151 @@
+{
+  "id": "angsaWorkflow004",
+  "versionId": "00000000-0000-4000-8000-000000000004",
+  "name": "Food Agent Angsa - 04 Kitchen Status Update & Telegram (COOKING -> READY -> COMPLETED)",
+  "nodes": [
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "kitchen-status-angsa",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "id": "node-kitchen-webhook",
+      "name": "Webhook Status Dapur",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [180, 300],
+      "webhookId": "kitchen-status-angsa-webhook"
+    },
+    {
+      "parameters": {
+        "jsCode": "const body = $json.body || $json || {};\nconst orderCode = String(body.order_code || '').trim();\nconst targetStatus = String(body.status || '').toUpperCase().trim();\nconst expectedPrevMap = { COOKING: 'PAID', READY: 'COOKING', COMPLETED: 'READY' };\nconst expectedPrev = expectedPrevMap[targetStatus] || '';\nconst isValidInput = Boolean(orderCode) && Boolean(expectedPrev);\nconst tgToken = String($env.TELEGRAM_BOT_TOKEN || '');\nconst tgChatId = String($env.TELEGRAM_CHAT_ID || '');\nconst hasTelegram = tgToken.length > 0 && !tgToken.startsWith('1234567890:') && tgChatId.length > 0 && tgChatId !== '123456789';\nreturn [{ json: { order_code: orderCode, target_status: targetStatus, expected_prev: expectedPrev, isValidInput, hasTelegram } }];"
+      },
+      "id": "node-validate-target",
+      "name": "Validasi Target Status",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [400, 300]
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "WITH updated AS (\n  UPDATE orders\n  SET status = $2,\n      updated_at = NOW()\n  WHERE order_code = $1 AND status = $3\n  RETURNING id, order_code, session_id, status, total_amount\n),\ninserted_chat AS (\n  INSERT INTO chat_messages (session_id, role, content)\n  SELECT\n    u.session_id,\n    'assistant',\n    CASE u.status\n      WHEN 'COOKING' THEN '👨‍🍳 **Sedang Dimasak (COOKING)** — Dapur Angsa sedang menyiapkan hidangan Anda.'\n      WHEN 'READY' THEN '🛎️ **Masakan Sudah Jadi & Siap Disajikan! (READY)** — Pesanan Anda sudah matang dan siap disajikan / diambil.'\n      WHEN 'COMPLETED' THEN '✅ **Pesanan Selesai (COMPLETED)** — Hidangan telah selesai disajikan. Terima kasih telah memesan di Food Agent Angsa!'\n    END || E'\\nKode Order: **' || u.order_code || '**'\n  FROM updated u\n  WHERE u.status IN ('COOKING', 'READY', 'COMPLETED')\n)\nSELECT u.*, COALESCE((\n  SELECT string_agg('• ' || oi.menu_name || ' x' || oi.quantity, E'\\n')\n  FROM order_items oi WHERE oi.order_id = u.id\n), '-') AS items_text\nFROM updated u;",
+        "options": {
+          "queryReplacement": "={{ [$json.order_code, $json.target_status, $json.expected_prev] }}"
+        }
+      },
+      "id": "node-pg-update-kitchen",
+      "name": "PostgreSQL Update Status Dapur",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.5,
+      "position": [640, 300],
+      "alwaysOutputData": true,
+      "credentials": {
+        "postgres": {
+          "id": "angsaPostgresCr1",
+          "name": "Postgres (food_agent_angsa)"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "const req = $('Validasi Target Status').first().json;\nconst row = $json || {};\nconst updated = Boolean(row.order_code);\nconst status = String(row.status || req.target_status || '');\nconst templates = {\n  COOKING: [\n    '👨‍🍳 <b>UPDATE PESANAN ANGSA — SEDANG DIMASAK (COOKING)</b>',\n    '✅ PAID ➔ 🔥 <b>COOKING</b> ➔ ⬜ READY ➔ ⬜ COMPLETED',\n    'Dapur Angsa sedang memasak pesanan Anda. Mohon ditunggu sebentar ya!'\n  ],\n  READY: [\n    '🛎️ <b>MASAKAN SUDAH JADI &amp; SIAP DISAJIKAN! (READY)</b>',\n    '✅ PAID ➔ ✅ COOKING ➔ 🔔 <b>READY</b> ➔ ⬜ COMPLETED',\n    '🍽️ <b>Masakan pesanan Anda sudah matang dan siap disajikan / diambil di Dapur Angsa!</b>'\n  ],\n  COMPLETED: [\n    '✅ <b>PESANAN SELESAI DISAJIKAN (COMPLETED)</b>',\n    '✅ PAID ➔ ✅ COOKING ➔ ✅ READY ➔ 🎉 <b>COMPLETED</b>',\n    '🙏 <i>Pesanan telah selesai disajikan. Selamat menikmati hidangan Dapur Angsa &amp; terima kasih!</i>'\n  ]\n};\nconst tpl = templates[status] || ['📦 <b>UPDATE STATUS PESANAN ANGSA</b>', status, ''];\nconst totalFmt = 'Rp' + Number(row.total_amount || 0).toLocaleString('id-ID');\nconst telegramText = `${tpl[0]}\\n━━━━━━━━━━━━━━━━━━━━\\n🆔 Kode: <code>${row.order_code || req.order_code}</code>\\n📊 Progres: ${tpl[1]}\\n\\n${tpl[2]}\\n\\n<b>Daftar Menu:</b>\\n${row.items_text || '-'}\\n\\n💰 Total: <b>${totalFmt}</b>`;\nreturn [{ json: { updated, order_code: row.order_code || req.order_code, status, total_amount: row.total_amount || 0, hasTelegram: req.hasTelegram, isValidInput: req.isValidInput, telegramText } }];"
+      },
+      "id": "node-build-tg-msg",
+      "name": "Susun Pesan Telegram Pelanggan",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [880, 300]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "cond-updated-tg",
+              "leftValue": "={{ $json.updated === true && $json.hasTelegram === true }}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "node-if-send-tg",
+      "name": "Cek Update Berhasil & Telegram Aktif",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [1120, 300]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "=https://api.telegram.org/bot{{ $env.TELEGRAM_BOT_TOKEN }}/sendMessage",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ chat_id: $env.TELEGRAM_CHAT_ID, parse_mode: 'HTML', text: $json.telegramText }) }}",
+        "options": {}
+      },
+      "id": "node-send-tg",
+      "name": "Telegram Kirim Update Status",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [1360, 200],
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ { status: $('Susun Pesan Telegram Pelanggan').first().json.updated ? 'ok' : ($('Susun Pesan Telegram Pelanggan').first().json.isValidInput ? 'already_advanced_or_skipped' : 'invalid_input'), order_code: $('Susun Pesan Telegram Pelanggan').first().json.order_code, order_status: $('Susun Pesan Telegram Pelanggan').first().json.status, telegram_sent: $('Susun Pesan Telegram Pelanggan').first().json.updated && $('Susun Pesan Telegram Pelanggan').first().json.hasTelegram && !$json.error } }}",
+        "options": {
+          "responseCode": "={{ $('Susun Pesan Telegram Pelanggan').first().json.isValidInput ? 200 : 400 }}"
+        }
+      },
+      "id": "node-respond-status",
+      "name": "Respond Status",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [1600, 300]
+    }
+  ],
+  "connections": {
+    "Webhook Status Dapur": {
+      "main": [[{ "node": "Validasi Target Status", "type": "main", "index": 0 }]]
+    },
+    "Validasi Target Status": {
+      "main": [[{ "node": "PostgreSQL Update Status Dapur", "type": "main", "index": 0 }]]
+    },
+    "PostgreSQL Update Status Dapur": {
+      "main": [[{ "node": "Susun Pesan Telegram Pelanggan", "type": "main", "index": 0 }]]
+    },
+    "Susun Pesan Telegram Pelanggan": {
+      "main": [[{ "node": "Cek Update Berhasil & Telegram Aktif", "type": "main", "index": 0 }]]
+    },
+    "Cek Update Berhasil & Telegram Aktif": {
+      "main": [
+        [{ "node": "Telegram Kirim Update Status", "type": "main", "index": 0 }],
+        [{ "node": "Respond Status", "type": "main", "index": 0 }]
+      ]
+    },
+    "Telegram Kirim Update Status": {
+      "main": [[{ "node": "Respond Status", "type": "main", "index": 0 }]]
+    }
+  },
+  "active": true,
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "tags": []
+}

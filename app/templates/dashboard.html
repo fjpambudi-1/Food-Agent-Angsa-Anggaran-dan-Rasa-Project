@@ -1,0 +1,59 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Dashboard Angsa — Dapur &amp; Pesanan Real-Time</title>
+  <link rel="stylesheet" href="/static/css/style.css" />
+</head>
+<body>
+  <main class="dashboard-shell">
+    <header class="dashboard-header">
+      <div>
+        <h1>🍛 Dashboard Angsa</h1>
+        <p>Pemantauan pesanan masuk &amp; progres dapur secara real-time (sinkron tiap 5 detik)</p>
+      </div>
+      <a class="header-link" href="/">← Kembali ke Chat Pelanggan</a>
+    </header>
+
+    <section class="dashboard-body">
+      <div class="stats-grid" id="stats-grid">
+        <div class="stat-card">
+          <div class="stat-label">Lunas (PAID)</div>
+          <div class="stat-value" id="count-PAID">0</div>
+        </div>
+        <div class="stat-card">
+          <div class="stat-label">Dimasak (COOKING)</div>
+          <div class="stat-value" id="count-COOKING">0</div>
+        </div>
+        <div class="stat-card">
+          <div class="stat-label">Siap (READY)</div>
+          <div class="stat-value" id="count-READY">0</div>
+        </div>
+        <div class="stat-card">
+          <div class="stat-label">Selesai (COMPLETED)</div>
+          <div class="stat-value" id="count-COMPLETED">0</div>
+        </div>
+      </div>
+
+      <div class="filter-bar">
+        <div class="filter-pills" id="filter-pills">
+          <button class="filter-pill active" data-status="">Semua</button>
+          <button class="filter-pill" data-status="PAID">PAID</button>
+          <button class="filter-pill" data-status="COOKING">COOKING</button>
+          <button class="filter-pill" data-status="READY">READY</button>
+          <button class="filter-pill" data-status="COMPLETED">COMPLETED</button>
+          <button class="filter-pill" data-status="PENDING_PAYMENT">PENDING_PAYMENT</button>
+        </div>
+        <span class="status-footer" id="last-sync">Memuat data...</span>
+      </div>
+
+      <div class="orders-list" id="orders-list">
+        <div class="empty-orders">Memuat daftar pesanan masuk Dapur Angsa...</div>
+      </div>
+    </section>
+  </main>
+
+  <script src="/static/js/dashboard.js"></script>
+</body>
+</html>

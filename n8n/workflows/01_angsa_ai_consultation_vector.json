@@ -1,0 +1,167 @@
+{
+  "id": "angsaWorkflow001",
+  "versionId": "00000000-0000-4000-8000-000000000001",
+  "name": "Food Agent Angsa - 01 AI Consultation & Vector Search",
+  "nodes": [
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "angsa-chat",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "id": "node-webhook-chat",
+      "name": "Webhook Chat Pelanggan",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [220, 300],
+      "webhookId": "angsa-chat-webhook"
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://generativelanguage.googleapis.com/v1beta/models/gemini-embedding-001:embedContent",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "googlePalmApi",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ model: 'models/gemini-embedding-001', content: { parts: [{ text: ($json.body && $json.body.message) || $json.message || '' }] }, taskType: 'RETRIEVAL_QUERY', outputDimensionality: 768 }) }}",
+        "options": {}
+      },
+      "id": "node-gemini-embed",
+      "name": "Gemini Embedding Query",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [460, 300],
+      "credentials": {
+        "googlePalmApi": {
+          "id": "angsaGeminiCred1",
+          "name": "Google Gemini API (Food Agent Angsa)"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "SELECT id, name, category, description, price, stock, spice_level, COALESCE(cosine_similarity(embedding, $1::double precision[]), 0.0) AS similarity FROM menus WHERE stock > 0 ORDER BY similarity DESC, price ASC LIMIT 14;",
+        "options": {
+          "queryReplacement": "={{ [ '{' + $json.embedding.values.join(',') + '}' ] }}"
+        }
+      },
+      "id": "node-pg-vector-search",
+      "name": "PostgreSQL Vector Search (stock > 0)",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.5,
+      "position": [700, 300],
+      "credentials": {
+        "postgres": {
+          "id": "angsaPostgresCr1",
+          "name": "Postgres (food_agent_angsa)"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "const webhookPayload = $('Webhook Chat Pelanggan').first().json;\nconst body = webhookPayload.body || webhookPayload;\nconst menus = $input.all().map(i => i.json);\nconst menuCatalog = menus.map(m => `menu_id=${m.id} | ${m.name} | ${m.category} | Rp${m.price} | stok=${m.stock} | pedas=${m.spice_level}/5 | ${m.description}`).join('\\n');\nreturn [{ json: { session_id: body.session_id || 'n8n-session', user_message: body.message || '', menu_catalog: menuCatalog, menus } }];"
+      },
+      "id": "node-build-prompt",
+      "name": "Susun Konteks Menu Angsa",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [940, 300]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "googlePalmApi",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ systemInstruction: { parts: [{ text: 'Kamu adalah Asisten AI Food Agent Angsa. Susun rekomendasi paket menu dari daftar stock > 0 sesuai anggaran dan selera pelanggan. Kembalikan JSON: {reply_message, ai_summary, items:[{menu_id, quantity}]}.' }] }, contents: [{ parts: [{ text: 'MENU TERSEDIA:\\n' + $json.menu_catalog + '\\n\\nPERMINTAAN PELANGGAN:\\n' + $json.user_message }] }], generationConfig: { responseMimeType: 'application/json', temperature: 0.3 } }) }}",
+        "options": {}
+      },
+      "id": "node-gemini-curate",
+      "name": "Gemini Curate Paket Menu",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [1180, 300],
+      "credentials": {
+        "googlePalmApi": {
+          "id": "angsaGeminiCred1",
+          "name": "Google Gemini API (Food Agent Angsa)"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "const ctx = $('Susun Konteks Menu Angsa').first().json;\nconst rawText = $json.candidates[0].content.parts[0].text;\nconst cleanedText = String(rawText || '{}').replace(/^```(?:json)?\\s*/i, '').replace(/\\s*```$/i, '').trim();\nconst parsed = JSON.parse(cleanedText);\nconst menuById = Object.fromEntries(ctx.menus.map(m => [m.id, m]));\nconst items = (parsed.items || []).filter(i => menuById[i.menu_id] && i.quantity > 0).map(i => {\n  const m = menuById[i.menu_id];\n  const qty = Math.min(i.quantity, m.stock);\n  return { menu_id: m.id, menu_name: m.name, price: m.price, quantity: qty, subtotal: m.price * qty };\n});\nconst total_amount = items.reduce((s, it) => s + it.subtotal, 0);\nconst order_code = 'ANGSA-N8N-' + Date.now();\nreturn [{ json: { session_id: ctx.session_id, user_message: ctx.user_message, order_code, reply_message: parsed.reply_message, ai_summary: parsed.ai_summary || '', total_amount, items } }];"
+      },
+      "id": "node-validate-draft",
+      "name": "Validasi Harga & Stok Draf",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [1420, 300]
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "WITH new_order AS (\n  INSERT INTO orders (order_code, session_id, customer_note, ai_summary, status, total_amount)\n  VALUES ($1, $2, $3, $4, 'DRAFT', $5)\n  RETURNING id, order_code, status, total_amount\n),\ninserted_items AS (\n  INSERT INTO order_items (order_id, menu_id, menu_name, price, quantity, subtotal)\n  SELECT no.id, x.menu_id, x.menu_name, x.price, x.quantity, x.subtotal\n  FROM new_order no,\n  jsonb_to_recordset($6::jsonb) AS x(menu_id int, menu_name text, price int, quantity int, subtotal int)\n)\nSELECT * FROM new_order;",
+        "options": {
+          "queryReplacement": "={{ [$json.order_code, $json.session_id, $json.user_message, $json.ai_summary, $json.total_amount, JSON.stringify($json.items)] }}"
+        }
+      },
+      "id": "node-pg-save-draft",
+      "name": "Simpan Draf Order PostgreSQL",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.5,
+      "position": [1660, 300],
+      "credentials": {
+        "postgres": {
+          "id": "angsaPostgresCr1",
+          "name": "Postgres (food_agent_angsa)"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ { reply: $('Validasi Harga & Stok Draf').first().json.reply_message, order: { ...$json, items: $('Validasi Harga & Stok Draf').first().json.items } } }}",
+        "options": {}
+      },
+      "id": "node-respond-chat",
+      "name": "Respond to Chat Client",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [1900, 300]
+    }
+  ],
+  "connections": {
+    "Webhook Chat Pelanggan": {
+      "main": [[{ "node": "Gemini Embedding Query", "type": "main", "index": 0 }]]
+    },
+    "Gemini Embedding Query": {
+      "main": [[{ "node": "PostgreSQL Vector Search (stock > 0)", "type": "main", "index": 0 }]]
+    },
+    "PostgreSQL Vector Search (stock > 0)": {
+      "main": [[{ "node": "Susun Konteks Menu Angsa", "type": "main", "index": 0 }]]
+    },
+    "Susun Konteks Menu Angsa": {
+      "main": [[{ "node": "Gemini Curate Paket Menu", "type": "main", "index": 0 }]]
+    },
+    "Gemini Curate Paket Menu": {
+      "main": [[{ "node": "Validasi Harga & Stok Draf", "type": "main", "index": 0 }]]
+    },
+    "Validasi Harga & Stok Draf": {
+      "main": [[{ "node": "Simpan Draf Order PostgreSQL", "type": "main", "index": 0 }]]
+    },
+    "Simpan Draf Order PostgreSQL": {
+      "main": [[{ "node": "Respond to Chat Client", "type": "main", "index": 0 }]]
+    }
+  },
+  "active": true,
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "tags": []
+}

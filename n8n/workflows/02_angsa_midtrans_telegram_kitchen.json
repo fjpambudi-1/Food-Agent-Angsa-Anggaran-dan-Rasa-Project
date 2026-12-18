@@ -1,0 +1,260 @@
+{
+  "id": "angsaWorkflow002",
+  "versionId": "00000000-0000-4000-8000-000000000002",
+  "name": "Food Agent Angsa - 02 Midtrans Webhook & Telegram Kitchen Alert",
+  "nodes": [
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "midtrans-angsa",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "id": "node-midtrans-webhook",
+      "name": "Webhook Midtrans Notification",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [160, 300],
+      "webhookId": "midtrans-angsa-webhook"
+    },
+    {
+      "parameters": {
+        "action": "hash",
+        "type": "SHA512",
+        "value": "={{ (($json.body && $json.body.order_id) || $json.order_id || '') + (($json.body && $json.body.status_code) || $json.status_code || '') + (($json.body && $json.body.gross_amount) || $json.gross_amount || '') + ($env.MIDTRANS_SERVER_KEY || '') }}",
+        "dataPropertyName": "expectedSig",
+        "encoding": "hex"
+      },
+      "id": "node-hash-sha512",
+      "name": "Hitung Hash SHA-512 Midtrans",
+      "type": "n8n-nodes-base.crypto",
+      "typeVersion": 2,
+      "position": [360, 300]
+    },
+    {
+      "parameters": {
+        "jsCode": "const body = $json.body || $json || {};\nconst orderId = String(body.order_id || '');\nconst incomingSig = String(body.signature_key || '').toLowerCase();\nconst expectedSig = String($json.expectedSig || '').toLowerCase();\nconst serverKey = String($env.MIDTRANS_SERVER_KEY || '');\nconst isValidSignature = serverKey.length > 0 && incomingSig.length > 0 && incomingSig === expectedSig;\nconst txStatus = String(body.transaction_status || '').toLowerCase();\nconst fraudStatus = String(body.fraud_status || '').toLowerCase();\nconst isPaid = isValidSignature && (txStatus === 'settlement' || (txStatus === 'capture' && (fraudStatus === '' || fraudStatus === 'accept')));\nconst tgToken = String($env.TELEGRAM_BOT_TOKEN || '');\nconst tgChatId = String($env.TELEGRAM_CHAT_ID || '');\nconst hasTelegram = tgToken.length > 0 && !tgToken.startsWith('1234567890:') && tgChatId.length > 0 && tgChatId !== '123456789';\nreturn [{ json: { ...body, order_id: orderId, isValidSignature, isPaid, hasTelegram } }];"
+      },
+      "id": "node-verify-sha512",
+      "name": "Verifikasi SHA-512 Signature Midtrans",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [560, 300]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "cond-is-paid",
+              "leftValue": "={{ $json.isPaid }}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "node-if-paid",
+      "name": "Cek Valid & Lunas",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [760, 300]
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "WITH updated_order AS (\n  UPDATE orders\n  SET status = 'PAID',\n      payment_type = COALESCE($2, payment_type),\n      midtrans_transaction_id = COALESCE($3, midtrans_transaction_id),\n      paid_at = COALESCE(paid_at, NOW()),\n      updated_at = NOW()\n  WHERE order_code = $1 AND status IN ('DRAFT', 'PENDING_PAYMENT')\n  RETURNING id, order_code, session_id, total_amount, payment_type, customer_note\n),\ndeduct_stock AS (\n  UPDATE menus m\n  SET stock = GREATEST(m.stock - oi.quantity, 0)\n  FROM order_items oi, updated_order uo\n  WHERE oi.order_id = uo.id AND m.id = oi.menu_id\n),\ninserted_chat AS (\n  INSERT INTO chat_messages (session_id, role, content)\n  SELECT\n    uo.session_id,\n    'assistant',\n    '💳 Pembayaran **LUNAS (PAID)**! Pesanan Anda telah masuk ke antrean Dapur Angsa.' || E'\\nKode Order: **' || uo.order_code || '**'\n  FROM updated_order uo\n)\nSELECT uo.*, COALESCE((\n  SELECT string_agg('• ' || oi.menu_name || ' x' || oi.quantity || ' — Rp' || oi.subtotal, E'\\n')\n  FROM order_items oi WHERE oi.order_id = uo.id\n), '-') AS items_text\nFROM updated_order uo;",
+        "options": {
+          "queryReplacement": "={{ [$json.order_id, $json.payment_type || 'midtrans', $json.transaction_id || null] }}"
+        }
+      },
+      "id": "node-pg-mark-paid",
+      "name": "PostgreSQL Update PAID & Kurangi Stok",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.5,
+      "position": [1000, 200],
+      "alwaysOutputData": true,
+      "credentials": {
+        "postgres": {
+          "id": "angsaPostgresCr1",
+          "name": "Postgres (food_agent_angsa)"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "cond-has-telegram",
+              "leftValue": "={{ $('Verifikasi SHA-512 Signature Midtrans').first().json.hasTelegram === true && Boolean($json.order_code) }}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "node-if-telegram",
+      "name": "Cek Telegram Aktif",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [1240, 200]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "=https://api.telegram.org/bot{{ $env.TELEGRAM_BOT_TOKEN }}/sendMessage",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ chat_id: $env.TELEGRAM_CHAT_ID, parse_mode: 'HTML', text: '🧾 <b>STRUK PEMBAYARAN & PERINGATAN DAPUR ANGSA</b>\\n━━━━━━━━━━━━━━━━━━━━\\n🆔 Kode Order: <code>' + $json.order_code + '</code>\\n💳 Status: <b>LUNAS (PAID)</b>\\n\\n<b>Rincian Pesanan:</b>\\n' + ($json.items_text || '-') + '\\n\\n💰 <b>Total: Rp' + Number($json.total_amount || 0).toLocaleString('id-ID') + '</b>\\n🔥 <i>Segera proses di Dashboard Angsa!</i>' }) }}",
+        "options": {}
+      },
+      "id": "node-telegram-alert",
+      "name": "Telegram Struk & Peringatan Dapur Angsa",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [1480, 120],
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ { status: 'ok', order_code: $('Verifikasi SHA-512 Signature Midtrans').first().json.order_id, updated_in_db: Boolean($('PostgreSQL Update PAID & Kurangi Stok').first().json.order_code), telegram_sent: $('Verifikasi SHA-512 Signature Midtrans').first().json.hasTelegram && Boolean($('PostgreSQL Update PAID & Kurangi Stok').first().json.order_code) && !$json.error } }}",
+        "options": {}
+      },
+      "id": "node-respond-ok",
+      "name": "Respond 200 OK",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [1720, 200]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "cond-newly-paid",
+              "leftValue": "={{ Boolean($('PostgreSQL Update PAID & Kurangi Stok').first().json.order_code) }}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "node-if-newly-paid",
+      "name": "Cek Order Baru Lunas",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [1960, 200]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "http://127.0.0.1:5678/webhook/angsa-events",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ event: 'midtrans_paid', data: { order_code: $('PostgreSQL Update PAID & Kurangi Stok').first().json.order_code, total_amount: $('PostgreSQL Update PAID & Kurangi Stok').first().json.total_amount } }) }}",
+        "options": {}
+      },
+      "id": "node-forward-event-bridge",
+      "name": "Trigger Auto Kitchen Bridge",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [2200, 140],
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ { status: $json.isValidSignature ? 'ignored' : 'forbidden', order_code: $json.order_id || '' } }}",
+        "options": {
+          "responseCode": "={{ $json.isValidSignature ? 200 : 403 }}"
+        }
+      },
+      "id": "node-respond-other",
+      "name": "Respond Non-Paid / Invalid",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [1000, 420]
+    }
+  ],
+  "connections": {
+    "Webhook Midtrans Notification": {
+      "main": [[{ "node": "Hitung Hash SHA-512 Midtrans", "type": "main", "index": 0 }]]
+    },
+    "Hitung Hash SHA-512 Midtrans": {
+      "main": [[{ "node": "Verifikasi SHA-512 Signature Midtrans", "type": "main", "index": 0 }]]
+    },
+    "Verifikasi SHA-512 Signature Midtrans": {
+      "main": [[{ "node": "Cek Valid & Lunas", "type": "main", "index": 0 }]]
+    },
+    "Cek Valid & Lunas": {
+      "main": [
+        [{ "node": "PostgreSQL Update PAID & Kurangi Stok", "type": "main", "index": 0 }],
+        [{ "node": "Respond Non-Paid / Invalid", "type": "main", "index": 0 }]
+      ]
+    },
+    "PostgreSQL Update PAID & Kurangi Stok": {
+      "main": [[{ "node": "Cek Telegram Aktif", "type": "main", "index": 0 }]]
+    },
+    "Cek Telegram Aktif": {
+      "main": [
+        [{ "node": "Telegram Struk & Peringatan Dapur Angsa", "type": "main", "index": 0 }],
+        [{ "node": "Respond 200 OK", "type": "main", "index": 0 }]
+      ]
+    },
+    "Telegram Struk & Peringatan Dapur Angsa": {
+      "main": [[{ "node": "Respond 200 OK", "type": "main", "index": 0 }]]
+    },
+    "Respond 200 OK": {
+      "main": [[{ "node": "Cek Order Baru Lunas", "type": "main", "index": 0 }]]
+    },
+    "Cek Order Baru Lunas": {
+      "main": [
+        [{ "node": "Trigger Auto Kitchen Bridge", "type": "main", "index": 0 }],
+        []
+      ]
+    }
+  },
+  "active": true,
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "tags": []
+}

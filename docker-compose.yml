@@ -1,0 +1,103 @@
+services:
+  db:
+    image: postgres:17-alpine
+    container_name: angsa-postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: food_agent_angsa
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-postgres}
+    volumes:
+      - pg_data:/var/lib/postgresql/data
+      - ./schema.sql:/docker-entrypoint-initdb.d/01-schema.sql:ro
+      - ./seed.sql:/docker-entrypoint-initdb.d/02-seed.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres -d food_agent_angsa"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  app:
+    build: .
+    container_name: angsa-fastapi
+    restart: unless-stopped
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      DATABASE_URL: postgresql://postgres:${POSTGRES_PASSWORD:-postgres}@db:5432/food_agent_angsa
+      GEMINI_API_KEY: ${GEMINI_API_KEY}
+      GEMINI_MODEL: ${GEMINI_MODEL:-gemini-3.5-flash-lite}
+      GEMINI_EMBEDDING_MODEL: ${GEMINI_EMBEDDING_MODEL:-gemini-embedding-001}
+      GEMINI_EMBEDDING_DIM: ${GEMINI_EMBEDDING_DIM:-768}
+      MIDTRANS_SERVER_KEY: ${MIDTRANS_SERVER_KEY}
+      MIDTRANS_CLIENT_KEY: ${MIDTRANS_CLIENT_KEY}
+      MIDTRANS_IS_PRODUCTION: ${MIDTRANS_IS_PRODUCTION:-false}
+      TELEGRAM_BOT_TOKEN: ${TELEGRAM_BOT_TOKEN}
+      TELEGRAM_CHAT_ID: ${TELEGRAM_CHAT_ID}
+      N8N_WEBHOOK_URL: http://n8n:5678/webhook/angsa-events
+    ports:
+      - "127.0.0.1:8000:8000"
+
+  n8n:
+    image: docker.n8n.io/n8nio/n8n:latest
+    container_name: angsa-n8n
+    restart: unless-stopped
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      N8N_HOST: ${N8N_DUCKDNS_SUBDOMAIN:-angsa-n8n}.duckdns.org
+      N8N_PORT: 5678
+      N8N_PROTOCOL: https
+      N8N_PROXY_HOPS: "1"
+      WEBHOOK_URL: https://${N8N_DUCKDNS_SUBDOMAIN:-angsa-n8n}.duckdns.org/
+      N8N_ENCRYPTION_KEY: ${N8N_ENCRYPTION_KEY:-angsa-n8n-encryption-key-change-me}
+      N8N_BLOCK_ENV_ACCESS_IN_NODE: "false"
+      GENERIC_TIMEZONE: Asia/Jakarta
+      GEMINI_API_KEY: ${GEMINI_API_KEY}
+      MIDTRANS_SERVER_KEY: ${MIDTRANS_SERVER_KEY}
+      TELEGRAM_BOT_TOKEN: ${TELEGRAM_BOT_TOKEN}
+      TELEGRAM_CHAT_ID: ${TELEGRAM_CHAT_ID}
+    volumes:
+      - n8n_data:/home/node/.n8n
+      - ./n8n/workflows:/workflows:ro
+    ports:
+      - "127.0.0.1:5678:5678"
+
+  duckdns:
+    image: lscr.io/linuxserver/duckdns:latest
+    container_name: angsa-duckdns
+    restart: unless-stopped
+    environment:
+      PUID: 1000
+      PGID: 1000
+      TZ: Asia/Jakarta
+      SUBDOMAINS: ${DUCKDNS_SUBDOMAIN:-angsa-food},${N8N_DUCKDNS_SUBDOMAIN:-angsa-n8n}
+      TOKEN: ${DUCKDNS_TOKEN}
+      LOG_FILE: "false"
+
+  caddy:
+    image: caddy:2-alpine
+    container_name: angsa-caddy
+    restart: unless-stopped
+    depends_on:
+      - app
+      - n8n
+    environment:
+      DUCKDNS_SUBDOMAIN: ${DUCKDNS_SUBDOMAIN:-angsa-food}
+      N8N_DUCKDNS_SUBDOMAIN: ${N8N_DUCKDNS_SUBDOMAIN:-angsa-n8n}
+      ACME_EMAIL: ${ACME_EMAIL:-admin@example.com}
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - ./deploy/Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+
+volumes:
+  pg_data:
+  n8n_data:
+  caddy_data:
+  caddy_config:

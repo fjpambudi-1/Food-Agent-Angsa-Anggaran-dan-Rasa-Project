@@ -1,0 +1,64 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Food Agent Angsa</title>
+  <link rel="stylesheet" href="/static/css/style.css?v=2" />
+  {% if midtrans_client_key %}
+  <script
+    type="text/javascript"
+    src="{{ midtrans_snap_js_url }}"
+    data-client-key="{{ midtrans_client_key }}"
+  ></script>
+  {% endif %}
+</head>
+<body>
+  <main class="chat-shell">
+    <header class="chat-header">
+      <div>
+        <h1>🍛 Food Agent Angsa</h1>
+        <p>Chat simulasi — Gemini + PostgreSQL + Midtrans + Telegram</p>
+      </div>
+      <a class="header-link" href="/dashboard" target="_blank" rel="noopener">🍛 Dashboard Angsa →</a>
+    </header>
+
+    <section id="chat-messages" class="chat-messages" aria-live="polite">
+      <div class="chat-empty-hint" id="chat-empty-hint">
+        Tulis anggaran dan selera Anda di bawah untuk mendapatkan rekomendasi paket menu Dapur Angsa.
+      </div>
+    </section>
+
+    <section class="chat-controls">
+      <form id="chat-form" class="input-row">
+        <input
+          id="chat-input"
+          class="chat-input"
+          type="text"
+          autocomplete="off"
+          placeholder="Saya punya Rp30.000, ingin makanan pedas plus minum..."
+          required
+        />
+        <button id="send-btn" class="btn-purple" type="submit">Kirim</button>
+      </form>
+
+      <div class="quick-actions">
+        <button id="btn-confirm" class="btn-purple" type="button">✅ Konfirmasi &amp; Bayar</button>
+        <button id="btn-cancel" class="btn-purple" type="button">Batalkan</button>
+        <button id="btn-check-status" class="btn-purple" type="button">Cek status</button>
+      </div>
+
+      <div class="status-panel" id="status-panel">
+        <div class="status-panel-title">📦 Status pesanan</div>
+        <div class="status-main" id="status-main">Belum ada pesanan</div>
+        <div class="status-footer">
+          <span id="status-detail">Belum ada pesanan</span>
+          <span>Pembaruan otomatis setiap 5 detik</span>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <script src="/static/js/chat.js?v=2"></script>
+</body>
+</html>
